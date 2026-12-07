@@ -47,17 +47,26 @@ def shot(m: Mesh, out, yaw=35.0, pitch=35.0, size=(1600, 900), dist=None, target
     job = dict(width=size[0], height=size[1], yaw=yaw, pitch=pitch, dist=dist, target=target, fov=fov,
                sun=list(sun), sky=list(sky), fog=fog, exposure=exposure, hemi=hemi, sunPower=sun_power, shadowRadius=shadow_radius, shadowCenter=shadow_center,
                glb=base64.b64encode(m.to_glb()).decode())
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         tmp = Path(tmp)
-        shutil.copytree(WEB, tmp, dirs_exist_ok=True)
-        (tmp / "job.js").write_text("window.JOB=" + json.dumps({k: v for k, v in job.items() if v is not None}) + ";")
+        page = tmp / "viewer"
+        screenshot = tmp / "screenshot.png"
+        shutil.copytree(WEB, page)
+        (page / "job.js").write_text("window.JOB=" + json.dumps({k: v for k, v in job.items() if v is not None}) + ";")
         cmd = [browser(), "--headless=new", "--allow-file-access-from-files", "--use-angle=swiftshader",
                "--enable-unsafe-swiftshader", "--hide-scrollbars", f"--window-size={size[0] + 200},{size[1] + 300}",
-               f"--virtual-time-budget={budget_ms}", f"--screenshot={out}",
-               (tmp / "beauty.html").as_uri()]
-        subprocess.run(cmd, capture_output=True, timeout=budget_ms / 1000 + 120)
-    if not out.exists():
-        raise RuntimeError("beauty render failed (no screenshot written)")
-    from PIL import Image  # the canvas sits top-left; crop off the rest of the window
-    Image.open(out).convert("RGB").crop((0, 0, size[0], size[1])).save(out)
+               f"--virtual-time-budget={budget_ms}", f"--screenshot={screenshot}",
+               (page / "beauty.html").as_uri()]
+        result = subprocess.run(cmd, capture_output=True, timeout=budget_ms / 1000 + 120)
+        if result.returncode != 0:
+            detail = result.stderr.decode("utf-8", errors="replace").strip()
+            message = f"beauty render failed (browser exit {result.returncode})"
+            raise RuntimeError(f"{message}: {detail[-2000:]}" if detail else message)
+        if not screenshot.is_file():
+            raise RuntimeError("beauty render failed (no screenshot written)")
+        from PIL import Image  # the canvas sits top-left; crop off the rest of the window
+        cropped = tmp / f"cropped{out.suffix}"
+        with Image.open(screenshot) as image:
+            image.convert("RGB").crop((0, 0, size[0], size[1])).save(cropped)
+        cropped.replace(out)
     return out
