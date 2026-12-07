@@ -84,7 +84,11 @@ class Mesh:
         """Faces of one named layer (e.g. 'body', 'robe')."""
         for g, a, b in self._grp():
             if g == name:
-                return Mesh(self.v, self.f[a:b], self.c[a:b], g)
+                m = Mesh(self.v.copy(), self.f[a:b], self.c[a:b].copy(), g)
+                m.smooth = {name} & self.smooth
+                m.metal = {name} & self.metal
+                m.glow = {name} & self.glow
+                return m
         raise KeyError(name)
 
     @staticmethod
@@ -117,6 +121,19 @@ class Mesh:
         """Remove faces whose centroid satisfies mask (e.g. body hidden under clothes)."""
         keep = ~mask(self.v[self.f].mean(1))
         m = Mesh(self.v, self.f[keep], self.c[keep], self.name)
+        if self.groups:
+            remap = np.full(len(self.f), -1, dtype=np.int64)
+            remap[np.nonzero(keep)[0]] = np.arange(int(keep.sum()))
+            groups = []
+            for g, a, b in self.groups:
+                idx = remap[a:b]
+                idx = idx[idx >= 0]
+                if len(idx):
+                    groups.append((g, int(idx[0]), int(idx[-1]) + 1))
+            m.groups = groups or None
+        m.smooth = set(self.smooth)
+        m.metal = set(self.metal)
+        m.glow = set(self.glow)
         return m
 
     # ------------------------------------------------------------ transforms

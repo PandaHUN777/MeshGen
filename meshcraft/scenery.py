@@ -295,7 +295,7 @@ class Island:
             for j in range(S):
                 a, b = i * S + j, i * S + (j + 1) % S
                 c, d = b + S, a + S
-                f += [(a, c, b), (a, d, c)] if i else [(a, c, d)]
+                f += [(a, c, b), (a, d, c)] if i else [(a, d, c)]
         m = Mesh(v, f).outward()
         cen = m.v[m.f].mean(1)
         m.c = self.ground_color(cen[:, 0], cen[:, 2], cen[:, 1])
@@ -352,14 +352,18 @@ class Island:
     def water(self) -> Mesh:
         """Sea disc + pond surfaces. Shallow water near the coast is lighter."""
         A = np.linspace(0, 2 * np.pi, 240, endpoint=False)
-        rings = np.array([0.0, 0.85, 0.97, 1.02, 1.12, 1.3, 1.7, 2.6, 4.0, 8.0])
-        X = np.outer(rings, np.cos(A)) * self.R
-        Z = np.outer(rings, np.sin(A)) * self.R
-        v = np.stack([X, np.full_like(X, -0.9), Z], -1).reshape(-1, 3)
-        S, f = len(A), []
+        rings = np.array([0.85, 0.97, 1.02, 1.12, 1.3, 1.7, 2.6, 4.0, 8.0])
+        S = len(A)
+        # One shared center vertex instead of a ring of coincident duplicates.
+        v = [(0.0, -0.9, 0.0)]
+        for rr in rings:
+            v.extend(np.stack([rr * np.cos(A) * self.R, np.full(S, -0.9),
+                               rr * np.sin(A) * self.R], -1))
+        v = np.asarray(v, float)
+        f = [(0, 1 + (j + 1) % S, 1 + j) for j in range(S)]
         for i in range(len(rings) - 1):
             for j in range(S):
-                a, b = i * S + j, i * S + (j + 1) % S
+                a, b = 1 + i * S + j, 1 + i * S + (j + 1) % S
                 f += [(a, b + S, b), (a, a + S, b + S)]
         m = Mesh(v, f)
         cen = m.v[m.f].mean(1)

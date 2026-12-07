@@ -26,8 +26,18 @@ from .quality import component_report
 def load(path: Path):
     spec = importlib.util.spec_from_file_location(path.stem, path)
     mod = importlib.util.module_from_spec(spec)
-    sys.path.insert(0, str(path.parent))
-    spec.loader.exec_module(mod)
+    parent = str(path.parent)
+    inserted = parent not in sys.path
+    if inserted:
+        sys.path.insert(0, parent)  # model files import their sibling iterations
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        if inserted:
+            try:
+                sys.path.remove(parent)
+            except ValueError:  # already removed by the model itself
+                pass
     return mod
 
 
@@ -95,10 +105,12 @@ def main(argv=None):
     b.add_argument("model", nargs="+", type=Path)
     b.add_argument("--out", type=Path, default=None)
     a = ap.parse_args(argv)
+    failed = False
     for p in a.model:
         out = a.out or p.parent / "out"
         _, rep = build(p, out)
         ok = all(c["ok"] for c in rep["checks"].values())
+        failed = failed or not ok
         print(f"{p.name}: {rep['triangles']:,} tris, {rep['size_m']}, parts={rep['parts']}, "
               f"open_edges={rep['open_edges']}, checks={'OK' if ok else 'FAIL'} -> {out}")
         for k, v in rep.get("extra", {}).items():
@@ -106,6 +118,8 @@ def main(argv=None):
         for k, c in rep["checks"].items():
             if not c["ok"]:
                 print(f"  FAIL {k}: {c['value']} not in {c['range']}")
+    if failed:  # `not ok`: let CI and shells see a failed expectation
+        sys.exit(1)
 
 
 if __name__ == "__main__":
