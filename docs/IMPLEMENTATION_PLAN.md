@@ -22,5 +22,5 @@
 | `w2-vm-perf-guards` | `meshcraft/render.py`, `meshcraft/sdf.py`, `tests/test_perf_guards.py` | Remove `MC_DEBUG` print/dead code; add backface/sub-pixel culling & `fast=False` mode to `render()`/`sheet()`; add `max_cells=4_000_000` guard and clear `bounds_of()` error in `sdf.py`. |
 
 ## Verification Gates
-- **Wave 1:** `python3 -m unittest discover -s tests -v` + `python3 -m meshcraft build examples/robot_arm/robot.py`
-- **Wave 2:** `python3 -m unittest discover -s tests -v` + headless `godot --headless --import` smoke test on `--godot` exported GLB.
+- **Wave 1 (`b0f15b0`):** `python3 -m unittest discover -s tests -v` → **40 tests, OK**; `python3 -m meshcraft build examples/robot_arm/robot.py` → **OK**.
+- **Wave 2 (integrated):** `python3 -m unittest discover -s tests -v` → **83 tests, OK**; `godot --headless --path ... --import` on `--godot` exported `robot.glb` → **`[ DONE ] reimport` (0 import errors)**.

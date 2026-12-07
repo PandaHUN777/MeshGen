@@ -182,23 +182,36 @@ def bounds_of(f, lo, hi, res=0.02, pad=0.02):
     P = np.stack(np.meshgrid(*axes, indexing="ij"), -1)
     ins = f(P) < res
     idx = np.argwhere(ins)
+    if not len(idx):
+        raise ValueError("SDF field has no negative interior in search bounds")
     a = np.array([axes[i][idx[:, i].min()] for i in range(3)]) - pad
     b = np.array([axes[i][idx[:, i].max()] for i in range(3)]) + pad
     return a, b
 
 
-def mesh(f, lo=(-1, -0.05, -1), hi=(1, 2.1, 1), res=0.01, color=None, smooth_iter=1) -> Mesh:
+def mesh(f, lo=(-1, -0.05, -1), hi=(1, 2.1, 1), res=0.01, color=None, smooth_iter=1,
+         max_cells: int = 4_000_000) -> Mesh:
     """Polygonize an SDF with surface nets.
 
     lo/hi: search box (it is tightened automatically).
     res: cell size in meters. 0.01 = 1 cm.
     color: a Scene gives per-part colors automatically; or a fixed rgb tuple.
+    max_cells: refuse grids above this many cells so a too-fine `res` fails
+    with a clear error instead of exhausting memory.
     """
     lo, hi = bounds_of(f, lo, hi, res=max(res * 3, 0.015), pad=res * 3)
     axes = [np.arange(lo[i], hi[i] + res, res) for i in range(3)]
+    nx, ny, nz = (len(a) for a in axes)
+    cells = (nx - 1) * (ny - 1) * (nz - 1)
+    if cells > max_cells:
+        raise ValueError(
+            f"SDF grid would be {cells:,} cells ({nx} x {ny} x {nz}) at "
+            f"res={res:g} m, above max_cells={max_cells:,}. Use a coarser res "
+            f"(about {res * (cells / max_cells) ** (1 / 3):.4g} m or larger) "
+            "or a tighter lo/hi box."
+        )
     P = np.stack(np.meshgrid(*axes, indexing="ij"), -1)
     d = f(P)
-    nx, ny, nz = d.shape
     org = np.array([axes[0][0], axes[1][0], axes[2][0]])
 
     # corner values per cell: (nx-1, ny-1, nz-1, 8)

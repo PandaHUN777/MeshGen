@@ -65,6 +65,26 @@ def _raster(sx, sy, sz, f, Wd, Ht, cull=None):
     return zbuf, fid
 
 
+def _cull(sx, sy, f, Wd, Ht, front=None):
+    """Backface, off-screen and sub-pixel culling for `_raster`.
+
+    A triangle can only write a pixel whose centre (integer + 0.5) lies inside
+    its screen bounding box, so faces that fall between pixel centres and
+    faces outside the viewport are dropped. Those cases write nothing, so the
+    result is pixel-identical; only the Python loop gets shorter (which matters
+    for dense meshes at preview sizes and for zoomed-in frames).
+    """
+    x, y = sx[f], sy[f]
+    x0, x1 = x.min(1), x.max(1)
+    y0, y1 = y.min(1), y.max(1)
+    keep = (x1 >= 0) & (x0 < Wd) & (y1 >= 0) & (y0 < Ht)  # off-screen
+    keep &= (np.ceil(x0 - 0.5) <= np.floor(x1 - 0.5))      # no pixel centre
+    keep &= (np.ceil(y0 - 0.5) <= np.floor(y1 - 0.5))      # in the bbox
+    if front is not None:
+        keep &= front
+    return keep
+
+
 def _basis(d):
     """Rotation whose third row is d: looking along -d."""
     d = np.asarray(d, float) / np.linalg.norm(d)
@@ -75,7 +95,8 @@ def _basis(d):
 
 
 def render(m: Mesh, view="three_quarter", size=512, frame=None, outline=True, ss=2,
-           sun=None, bg=None, ink=0.75, style="studio", line=1.6) -> Image.Image:
+           sun=None, bg=None, ink=0.75, style="studio", line=1.6,
+           fast: bool = False) -> Image.Image:
     """Render one orthographic view.
 
     view:  name from VIEWS or (yaw, pitch) in degrees.
@@ -87,15 +108,16 @@ def render(m: Mesh, view="three_quarter", size=512, frame=None, outline=True, ss
     style: "studio" (smooth light) or "toon": 3 flat tones, cool hue-shifted
            shadows and a thick ink line around every named part (comic look).
     line:  ink thickness in output pixels for the toon style.
+    fast:  preview mode: no 4096x4096 shadow-map pass and ss=1 (overrides ss).
     """
     yaw, pitch = VIEWS[view] if isinstance(view, str) else view
     R = _rot("x", -pitch) @ _rot("y", -yaw)
     V = m.v @ R.T
     Wo, Ho = (size, size) if np.isscalar(size) else size
+    if fast:
+        ss = 1
     Wd, Ht = Wo * ss, Ho * ss
     if frame is None:
-        lo, hi = m.bounds()
-        center = (lo + hi) / 2
         Vb = V.max(0) - V.min(0)
         half = max(Vb[1] / 2, Vb[0] / 2 * Ht / Wd) * 1.12
         center = (V.max(0) + V.min(0)) / 2 @ R
@@ -151,12 +173,13 @@ def render(m: Mesh, view="three_quarter", size=512, frame=None, outline=True, ss
         shade_rgb = np.where(glow_f[:, None], np.clip(m.c * 1.08, 0, 1), shade_rgb)
 
     front = N[:, 2] > -1e-6
-    zbuf, fid = _raster(sx, sy, sz, m.f, Wd, Ht, front)
+    keep = _cull(sx, sy, m.f, Wd, Ht, front)
+    zbuf, fid = _raster(sx, sy, sz, m.f, Wd, Ht, keep)
     cover = fid >= 0
     img = np.zeros((Ht, Wd, 3))
     img[cover] = shade_rgb[fid[cover]]
 
-    if sun is not None and cover.any():
+    if sun is not None and not fast and cover.any():
         # shadow map from the sun, then test every visible pixel against it
         RL = _basis(L)
         yy, xx = np.nonzero(cover)
@@ -172,14 +195,14 @@ def render(m: Mesh, view="three_quarter", size=512, frame=None, outline=True, ss
         k = (SM - 1) / max(hi2[0] - lo2[0], hi2[1] - lo2[1])
         lx = (VL[:, 0] - lo2[0]) * k
         ly = (hi2[1] - VL[:, 1]) * k
+        # shadow map: every face can cast (no backface cull) and sub-pixel
+        # culling would visibly nibble thin shadow lines at 4096 px
         smap, _ = _raster(lx, ly, VL[:, 2], m.f, SM, SM)
         u = np.clip(((PL[:, 0] - lo2[0]) * k).astype(int), 0, SM - 1)
         v = np.clip(((hi2[1] - PL[:, 1]) * k).astype(int), 0, SM - 1)
         bias = 2.5 / k
         lit_face = (Nw[fid[yy, xx]] @ L) > 0
         shadow = (PL[:, 2] < smap[v, u] - bias) & lit_face
-        import os
-        if os.environ.get('MC_DEBUG'): print('shadow frac', shadow.mean(), 'lit', lit_face.mean(), 'k', k)
         shadow &= ~glow_f[fid[yy, xx]]
         dim = np.where(shadow, 0.62, 1.0)
         img[yy, xx] *= dim[:, None]
@@ -247,10 +270,12 @@ def render(m: Mesh, view="three_quarter", size=512, frame=None, outline=True, ss
 
 
 def sheet(m: Mesh, views=("front", "side", "back", "three_quarter"), size=420,
-          title="", notes=(), ruler=None, style="studio") -> Image.Image:
+          title="", notes=(), ruler=None, style="studio",
+          fast: bool = False) -> Image.Image:
     """Contact sheet for critique: several views at the SAME scale + a ruler.
 
     ruler: unit length in meters to draw tick marks (e.g. head height).
+    fast:  preview mode: ss=1 and no cast shadows (see `render`).
     """
     lo, hi = m.bounds()
     center = (lo + hi) / 2
@@ -258,10 +283,11 @@ def sheet(m: Mesh, views=("front", "side", "back", "three_quarter"), size=420,
     tiles = []
     for v in views:
         if v == "game":  # what the player sees: small, then scaled up without smoothing
-            small = render(m, v, size // 2, frame=(center, half * 1.15), style=style, line=1.2, ss=3)
+            small = render(m, v, size // 2, frame=(center, half * 1.15), style=style,
+                           line=1.2, ss=3, fast=fast)
             tiles.append(small.resize((size, size), Image.LANCZOS))
         else:
-            tiles.append(render(m, v, size, frame=(center, half), style=style))
+            tiles.append(render(m, v, size, frame=(center, half), style=style, fast=fast))
     head = 46
     foot = 18 + 18 * len(notes)
     S = Image.new("RGB", (size * len(tiles), size + head + foot), (36, 32, 28))

@@ -9,6 +9,10 @@ A model file defines `build() -> Mesh` and may define:
 
 Writes <name>.glb/.obj/.stl, <name>.html (viewer), <name>.png (sheet),
 <name>.json (checks). The agent looks at the PNG and JSON, then edits.
+
+Pass --godot to export for Godot 4.x: geometry is rotated so the model faces
+-Z like Godot cameras, materials use vertex colors as albedo, and a
+<name>-colonly collision node is embedded in the GLB.
 """
 from __future__ import annotations
 
@@ -41,7 +45,7 @@ def load(path: Path):
     return mod
 
 
-def build(path: Path, out: Path, formats=("glb", "obj", "stl")):
+def build(path: Path, out: Path, formats=("glb", "obj", "stl"), *, godot=False):
     mod = load(path)
     t = time.time()
     m = mod.build()
@@ -50,10 +54,12 @@ def build(path: Path, out: Path, formats=("glb", "obj", "stl")):
     out.mkdir(parents=True, exist_ok=True)
     name = path.stem
     materials, rig = getattr(mod, "MATERIALS", None), getattr(mod, "RIG", None)
+    collision = mod.build_collision() if hasattr(mod, "build_collision") else None
     glb = None
-    if materials or rig:
+    if godot or materials or rig:
         from .assets import enrich_glb
-        glb = enrich_glb(m, materials, rig)
+        glb = enrich_glb(m, materials, rig, godot=godot,
+                         collision=collision if godot else None)
     for f in formats:
         if f == "glb" and glb is not None:
             (out / f"{name}.glb").write_bytes(glb)
@@ -88,8 +94,7 @@ def build(path: Path, out: Path, formats=("glb", "obj", "stl")):
             filename = f"{name}_lod{level}.glb"
             lod.export(out / filename)
             rep["asset_exports"]["lod" + level] = {"file": filename, "triangles": len(lod.f)}
-    if hasattr(mod, "build_collision"):
-        collision = mod.build_collision()
+    if collision is not None:
         filename = f"{name}_collision.glb"
         collision.export(out / filename)
         rep["asset_exports"]["collision"] = {"file": filename, "triangles": len(collision.f)}
@@ -104,11 +109,14 @@ def main(argv=None):
     b = sub.add_parser("build", help="build a model file and write renders + exports")
     b.add_argument("model", nargs="+", type=Path)
     b.add_argument("--out", type=Path, default=None)
+    b.add_argument("--godot", action="store_true",
+                   help="export for Godot 4.x: -Z forward, vertex-color albedo, "
+                        "-colonly collision node")
     a = ap.parse_args(argv)
     failed = False
     for p in a.model:
         out = a.out or p.parent / "out"
-        _, rep = build(p, out)
+        _, rep = build(p, out, godot=a.godot)
         ok = all(c["ok"] for c in rep["checks"].values())
         failed = failed or not ok
         print(f"{p.name}: {rep['triangles']:,} tris, {rep['size_m']}, parts={rep['parts']}, "
