@@ -23,4 +23,14 @@
 
 ## Verification Gates
 - **Wave 1 (`b0f15b0`):** `python3 -m unittest discover -s tests -v` → **40 tests, OK**; `python3 -m meshcraft build examples/robot_arm/robot.py` → **OK**.
-- **Wave 2 (integrated):** `python3 -m unittest discover -s tests -v` → **83 tests, OK**; `godot --headless --path ... --import` on `--godot` exported `robot.glb` → **`[ DONE ] reimport` (0 import errors)**.
+- **Wave 2 (`c51428e`):** `python3 -m unittest discover -s tests -v` → **83 tests, OK**; `godot --headless --path ... --import` on `--godot` exported `robot.glb` → **`[ DONE ] reimport` (0 import errors)**.
+
+## Remaining Work (Wave 3+)
+
+Tracked as GitHub issues on `Nyx-Nue/MeshGen` (and linked to Alfodr `ADV-09` / `ALFOD-308` in Plane):
+
+1. **`examples/island/island.py` `EXPECT` width mismatch:** `EXPECT["width"]` is `(90, 160)` while the generated terrain is `960` m wide, causing `python -m meshcraft build examples/island/island.py` to exit `1` now that CLI checks fail-closed.
+2. **Architecture watertightness (`meshcraft/arch.py`):** `house()`, `pagoda()`, and `wall()` emit decorative triangle soup with hundreds of open/non-manifold edges; needs manifold/watertight cleanup or explicit collision-proxy pairing for game use.
+3. **Large-scene rasterizer & check scaling (`meshcraft/render.py`, `meshcraft/scenery.py`):** 922k-tri `island.py` takes ~15.7s to build, ~7.0s to check, ~16.8s for `component_report`, and ~13.8s for a single 105px render. Needs vectorization or resolution presets for large terrain.
+4. **Skeletal rigging (`JOINTS_0`, `WEIGHTS_0`) & Godot runtime material verification:** Current exports support rigid pivot `rotation`/`translation`/`scale` tracks only (`meshcraft/assets.py`). Character deformation needs `Skeleton3D` skinning, and `godot --headless` runtime verification should confirm `StandardMaterial3D` vertex-color rendering in a live scene.
+5. **Alfodr integration (`ADV-09` / `ALFOD-308`):** Wire an opt-in `godot4-assets` stack profile in Alfodr (keeping `godot-game.v1.json` and `archer3d` untouched) and bake `meshcraft` + `numpy` + `pillow` into the throwaway worker VM image only (never on the host).
